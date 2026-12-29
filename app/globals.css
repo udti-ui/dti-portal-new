@@ -2,6 +2,520 @@
 @tailwind components;
 @tailwind utilities;
 
+.exam-distribution-panel {
+  display: grid;
+  gap: 20px;
+  color: var(--page-text);
+}
+
+.exam-distribution-panel .admin-dashboard-heading {
+  align-items: center;
+  margin-bottom: 0;
+}
+
+.exam-distribution-panel .admin-dashboard-heading h1,
+.exam-distribution-panel .admin-dashboard-heading p {
+  margin-bottom: 0;
+}
+
+.exam-distribution-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.exam-distribution-metrics article {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 15px 17px;
+  border: 1px solid var(--page-border);
+  border-radius: 14px;
+  background: var(--page-surface-strong);
+}
+
+.exam-distribution-metrics article > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--page-text-muted);
+  font-size: 13px;
+}
+
+.exam-distribution-metrics article > strong {
+  color: var(--page-text);
+  font-size: 27px;
+  line-height: 1.1;
+}
+
+.exam-distribution-metrics article > small {
+  overflow: hidden;
+  color: var(--page-text-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.exam-distribution-metrics article.insufficient {
+  border-color: #fca5a5;
+  background: #fff1f2;
+}
+
+.exam-distribution-metrics article.insufficient > strong,
+.exam-distribution-metrics article.insufficient > span {
+  color: #b91c1c;
+}
+
+.exam-distribution-metrics article.sufficient > strong {
+  color: #047857;
+}
+
+.exam-distribution-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+  align-items: start;
+  gap: 18px;
+}
+
+.exam-distribution-card {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+  padding: clamp(16px, 2.4vw, 24px);
+  border: 1px solid var(--page-border);
+  border-radius: 16px;
+  background: var(--page-surface-strong);
+  box-shadow: 0 8px 22px rgba(31, 41, 55, 0.05);
+}
+
+.exam-distribution-card-heading {
+  display: grid;
+  gap: 5px;
+}
+
+.exam-distribution-card-heading > span {
+  color: var(--portal-accent);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.exam-distribution-card-heading h2 {
+  margin: 0;
+  color: var(--page-text);
+  font-size: 17px;
+}
+
+.exam-distribution-card-heading p {
+  margin: 0;
+  color: var(--page-text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.exam-distribution-card label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  color: var(--page-text-soft);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.exam-distribution-card input,
+.exam-distribution-card select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--page-border);
+  border-radius: 10px;
+  background: var(--page-input-bg, var(--page-surface-strong));
+  color: var(--page-text);
+  font: inherit;
+  font-weight: 400;
+}
+
+.exam-distribution-card input:focus,
+.exam-distribution-card select:focus {
+  border-color: var(--portal-accent);
+  outline: 3px solid color-mix(in srgb, var(--portal-accent) 18%, transparent);
+}
+
+.exam-distribution-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.exam-distribution-year-readout {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  min-height: 65px;
+  padding: 8px 12px;
+  border: 1px solid var(--page-border);
+  border-radius: 10px;
+  background: var(--page-card-alt);
+}
+
+.exam-distribution-year-readout span,
+.exam-distribution-year-readout small {
+  color: var(--page-text-muted);
+  font-size: 11px;
+}
+
+.exam-distribution-year-readout strong {
+  color: var(--page-text);
+}
+
+.exam-distribution-card .exam-distribution-exclude-option {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: fit-content;
+  padding: 9px 12px;
+  border: 1px solid var(--page-border);
+  border-radius: 10px;
+  background: var(--page-card-alt);
+  cursor: pointer;
+}
+
+.exam-distribution-card .exam-distribution-exclude-option input[type="checkbox"] {
+  width: 18px;
+  min-height: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--portal-accent);
+}
+
+.exam-distribution-divider {
+  height: 1px;
+  background: var(--page-border);
+}
+
+.exam-distribution-labs-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  gap: 12px;
+}
+
+.exam-distribution-labs-heading > .exam-distribution-card-heading {
+  min-width: 0;
+}
+
+.exam-distribution-saved-labs-select {
+  max-width: 520px;
+}
+
+.exam-distribution-labs {
+  display: grid;
+  gap: 10px;
+}
+
+.exam-distribution-lab-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) minmax(105px, 0.42fr) auto;
+  align-items: end;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--page-border);
+  border-radius: 12px;
+  background: var(--page-card-alt);
+}
+
+.exam-distribution-lab-number {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-bottom: 8px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--portal-accent) 16%, var(--page-surface-strong));
+  color: var(--page-text);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.exam-distribution-lab-row .action-button {
+  min-width: 40px;
+  margin-bottom: 1px;
+  padding: 9px;
+}
+
+.exam-distribution-capacity-warning {
+  margin: 0;
+  padding: 11px 13px;
+  border: 1px solid #fca5a5;
+  border-radius: 10px;
+  background: #fff1f2;
+  color: #b91c1c;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.exam-distribution-submit {
+  width: 100%;
+  justify-content: center;
+}
+
+.exam-distribution-results {
+  position: sticky;
+  top: 16px;
+}
+
+.exam-distribution-empty {
+  margin: 0;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--page-card-alt);
+  color: var(--page-text-muted);
+}
+
+.exam-distribution-summary,
+.exam-distribution-lab-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--page-card-alt);
+}
+
+.exam-distribution-summary {
+  display: grid;
+  gap: 7px;
+  color: var(--page-text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.exam-distribution-summary strong {
+  color: var(--page-text);
+  font-size: 15px;
+}
+
+.exam-distribution-lab-summary span {
+  padding: 6px 9px;
+  border: 1px solid var(--page-border);
+  border-radius: 999px;
+  color: var(--page-text);
+  font-size: 12px;
+}
+
+.exam-distribution-edit-labs {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--page-border);
+  border-radius: 12px;
+  background: var(--page-card-alt);
+}
+
+.exam-distribution-edit-labs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.exam-distribution-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.exam-distribution-table-wrap {
+  max-height: 480px;
+  min-width: 0;
+  overflow: auto;
+}
+
+.exam-distribution-table-wrap .admin-table {
+  min-width: 590px;
+}
+
+.exam-distribution-assignment-groups {
+  display: grid;
+  gap: 15px;
+}
+
+.exam-distribution-assignment-group {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--page-border);
+  border-radius: 12px;
+  background: var(--page-card);
+}
+
+.exam-distribution-assignment-group h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding: 11px 13px;
+  background: color-mix(in srgb, var(--portal-accent) 10%, var(--page-surface-strong));
+  color: var(--page-text);
+  font-size: 14px;
+}
+
+.exam-distribution-assignment-group h3 span {
+  color: var(--page-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.exam-distribution-assignment-table {
+  width: 100%;
+  min-width: 600px;
+  border-collapse: collapse;
+  color: var(--page-text);
+  font-size: 12px;
+  text-align: right;
+}
+
+.exam-distribution-assignment-table th,
+.exam-distribution-assignment-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--page-border);
+}
+
+.exam-distribution-assignment-table th {
+  background: var(--page-card-alt);
+  color: var(--page-text-soft);
+  font-size: 11px;
+}
+
+.exam-distribution-assignment-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.exam-distribution-remove-student {
+  min-height: 32px;
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+.student-exam-distributions {
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid var(--page-border);
+  border-radius: 16px;
+  background: var(--page-card);
+  color: var(--page-text);
+}
+
+.student-exam-distributions h2 {
+  margin: 4px 0;
+}
+
+.student-exam-distributions > div:first-child > p {
+  margin: 4px 0 0;
+  color: var(--page-text-muted);
+}
+
+.student-exam-distribution-list {
+  display: grid;
+  gap: 12px;
+}
+
+.student-exam-distribution-card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13px;
+  padding: 15px;
+  border: 1px solid var(--page-border);
+  border-radius: 12px;
+  background: var(--page-card-alt);
+}
+
+.student-exam-distribution-card > div {
+  display: grid;
+  gap: 4px;
+}
+
+.student-exam-distribution-card span {
+  color: var(--page-text-muted);
+  font-size: 12px;
+}
+
+.student-exam-assigned-lab {
+  grid-column: 1 / -1;
+  padding: 12px;
+  border-radius: 10px;
+  background: #e0f2fe;
+  color: #0c4a6e;
+}
+
+.student-exam-assigned-lab strong {
+  font-size: 18px;
+}
+
+@media (max-width: 850px) {
+  .exam-distribution-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .exam-distribution-results {
+    position: static;
+  }
+}
+
+@media (max-width: 560px) {
+  .exam-distribution-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .exam-distribution-metrics article:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .exam-distribution-fields.two-columns {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .exam-distribution-labs-heading {
+    align-items: start;
+    flex-direction: column;
+  }
+
+  .exam-distribution-lab-row {
+    grid-template-columns: 26px minmax(0, 1fr) 92px auto;
+    gap: 7px;
+    padding: 9px;
+  }
+
+  .exam-distribution-lab-number {
+    width: 24px;
+    height: 24px;
+  }
+
+  .exam-distribution-card input,
+  .exam-distribution-card select {
+    padding-inline: 8px;
+  }
+
+  .exam-distribution-export-actions > button {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+
+  .student-exam-distribution-card {
+    grid-template-columns: 1fr;
+  }
+
+  .student-exam-assigned-lab {
+    grid-column: auto;
+  }
+}
+
 .announcement-panel {
   display: grid;
   gap: 16px;
@@ -3970,6 +4484,86 @@ a {
   background: var(--page-card);
   color: var(--page-text);
   font: inherit;
+}
+
+.teacher-grade-register-controls {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.4fr) repeat(2, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.teacher-grade-register-controls label {
+  display: grid;
+  gap: 6px;
+  color: var(--page-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.teacher-grade-register-controls input,
+.teacher-grade-register-controls select {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid var(--page-border);
+  border-radius: 9px;
+  background: var(--page-card);
+  color: var(--page-text);
+  font: inherit;
+}
+
+.teacher-grade-missing-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 9px;
+}
+
+.teacher-grade-missing-list details {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--page-border);
+  border-radius: 10px;
+  background: var(--page-card-alt);
+  color: var(--page-text);
+}
+
+.teacher-grade-missing-list summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.teacher-grade-missing-list details p {
+  max-height: 180px;
+  margin: 8px 0 0;
+  overflow: auto;
+  color: var(--page-text-muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.teacher-grade-register-table-wrap {
+  max-height: 620px;
+  overflow: auto;
+}
+
+.teacher-grade-register-table {
+  min-width: 1100px;
+}
+
+.teacher-grade-register-table td small {
+  display: block;
+  margin-top: 3px;
+  color: var(--page-text-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.teacher-grade-register-table th small {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  font-weight: 500;
 }
 
 .teacher-grade-import-tools {

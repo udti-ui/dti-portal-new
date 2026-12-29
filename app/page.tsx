@@ -11,6 +11,7 @@ import StudentChat from './components/StudentChat';
 import AnnouncementPanel from './components/AnnouncementPanel';
 import CourseMaterialsPanel from './components/CourseMaterialsPanel';
 import StudentTeacherInquiries from './components/StudentTeacherInquiries';
+import StudentExamDistributions from './components/StudentExamDistributions';
 import {
   getStudentById,
   getTeacherAlertsForStudent,
@@ -21,7 +22,7 @@ import {
   StudentRow,
 } from '../lib/studentData';
 
-type TabKey = 'announcements' | 'courses' | 'grades' | 'record' | 'status' | 'schedule' | 'skills' | 'attendance' | 'chat' | 'teacher-inquiries';
+type TabKey = 'announcements' | 'courses' | 'grades' | 'record' | 'status' | 'schedule' | 'skills' | 'attendance' | 'chat' | 'teacher-inquiries' | 'exam-distributions';
 type StudentTabGroupKey = 'home' | 'study' | 'follow-up' | 'services';
 type StudentChatNotification = {
   id: string;
@@ -650,6 +651,7 @@ export default function Home() {
   const tabs: Array<{ key: TabKey; label: string }> = [
     { key: 'announcements', label: 'الإعلانات' },
     { key: 'courses', label: 'المقررات' },
+    { key: 'exam-distributions', label: 'توزيع المخابر' },
     { key: 'grades', label: 'العلامات' },
     { key: 'record', label: 'السجل' },
     { key: 'status', label: 'الحالة' },
@@ -674,8 +676,8 @@ export default function Home() {
     {
       key: 'study',
       label: 'دراستي',
-      description: 'المقررات والعلامات والدوام',
-      tabs: ['courses', 'grades', 'schedule'],
+      description: 'المقررات والتوزيعات والعلامات والدوام',
+      tabs: ['courses', 'exam-distributions', 'grades', 'schedule'],
     },
     {
       key: 'follow-up',
@@ -2983,6 +2985,15 @@ export default function Home() {
               <div className="tab-content active">
                 <CourseMaterialsPanel
                   mode="student"
+                  studentId={String(loggedStudent['الرقم الجامعي'] ?? '')}
+                  password={String(getRecordValue(loggedStudent as Record<string, unknown>, ['كلمة السر', 'password', 'pass']) ?? '')}
+                />
+              </div>
+            )}
+
+            {activeTab === 'exam-distributions' && loggedStudent && (
+              <div className="tab-content active">
+                <StudentExamDistributions
                   studentId={String(loggedStudent['الرقم الجامعي'] ?? '')}
                   password={String(getRecordValue(loggedStudent as Record<string, unknown>, ['كلمة السر', 'password', 'pass']) ?? '')}
                 />

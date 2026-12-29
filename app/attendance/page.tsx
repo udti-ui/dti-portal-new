@@ -17,6 +17,7 @@ import DegreeFourStudentManagement from '../components/DegreeFourStudentManageme
 import SupportStaffManagement from '../components/SupportStaffManagement';
 import StudentIdChangeLockSettings from '../components/StudentIdChangeLockSettings';
 import ExamStaffManagement from '../components/ExamStaffManagement';
+import ExamDistributionManagement from '../components/ExamDistributionManagement';
 
 type StudentRow = {
   id?: number | string;
@@ -64,7 +65,7 @@ type SupervisorStudentGrade = {
 
 type AttendanceStatus = 'pending' | 'present' | 'absent';
 type AbsenceReason = 'غياب مبرر' | 'غياب غير مبرر';
-type SupervisorFeature = 'attendance' | 'admin' | 'supervisors' | 'logs' | 'students' | 'create_student' | 'profile' | 'teacher_accounts' | 'teacher_management' | 'class_schedule' | 'feedback' | 'chat' | 'chat_support' | 'announcements' | 'course_lectures' | 'degree4_students' | 'support_tickets' | 'exam_staff';
+type SupervisorFeature = 'attendance' | 'admin' | 'supervisors' | 'logs' | 'students' | 'create_student' | 'profile' | 'teacher_accounts' | 'teacher_management' | 'class_schedule' | 'feedback' | 'chat' | 'chat_support' | 'announcements' | 'course_lectures' | 'degree4_students' | 'support_tickets' | 'exam_staff' | 'exam_distributions';
 type StudentFeedback = {
   id: string;
   kind: 'complaint' | 'suggestion';
@@ -353,7 +354,7 @@ const getSupervisorFeatures = (degree: string): SupervisorFeature[] => {
   const lowerDegree = normalizeText(degree).replace(/\s+/g, '').toLowerCase();
 
   if (normalizedDegree === '1' || ['moderator', 'مودرييتور', 'monitor', 'مراقب', 'المودرييتور'].includes(lowerDegree)) {
-    return ['admin', 'attendance', 'supervisors', 'logs', 'students', 'create_student', 'profile', 'teacher_accounts', 'teacher_management', 'class_schedule', 'feedback', 'chat', 'chat_support', 'announcements', 'course_lectures', 'support_tickets'];
+    return ['admin', 'attendance', 'supervisors', 'logs', 'students', 'create_student', 'profile', 'teacher_accounts', 'teacher_management', 'class_schedule', 'feedback', 'chat', 'chat_support', 'announcements', 'course_lectures', 'support_tickets', 'exam_distributions'];
   }
 
   if (normalizedDegree === 'exam') return ['exam_staff', 'profile'];
@@ -5271,6 +5272,18 @@ export default function AttendancePage() {
                   <span className="feature-arrow" aria-hidden="true">←</span>
                 </button>
               )}
+              {supervisorFeatures.includes('exam_distributions') && (
+                <button type="button" className="supervisor-feature-card" onClick={() => {
+                  setSelectedFeature('exam_distributions');
+                  const stored = JSON.parse(window.localStorage.getItem(supervisorSessionStorageKey) || '{}') as StoredSupervisorSession;
+                  window.localStorage.setItem(supervisorSessionStorageKey, JSON.stringify({ ...stored, selectedFeature: 'exam_distributions' }));
+                  writeAuditLog({ action: 'feature_opened', userType: 'supervisor', username: supervisorUsername, details: { feature: 'exam_distributions' } });
+                }}>
+                  <span className="feature-icon" aria-hidden="true">▦</span>
+                  <span><strong>توزيع الطلاب</strong><small>توزيع عشوائي على المخابر حسب السعة ونشر النتيجة للطلاب</small></span>
+                  <span className="feature-arrow" aria-hidden="true">←</span>
+                </button>
+              )}
               {supervisorFeatures.includes('logs') && (
                 <button type="button" className="supervisor-feature-card" onClick={() => {
                   setSelectedFeature('logs');
@@ -5322,6 +5335,13 @@ export default function AttendancePage() {
               const stored = JSON.parse(window.localStorage.getItem(supervisorSessionStorageKey) || '{}') as StoredSupervisorSession;
               window.localStorage.setItem(supervisorSessionStorageKey, JSON.stringify({ ...stored, selectedFeature: null }));
             }}
+          />
+        )}
+
+        {supervisorLoggedIn && supervisorDegree === '1' && supervisorFeatures.includes('exam_distributions') && selectedFeature === 'exam_distributions' && (
+          <ExamDistributionManagement
+            supervisorUsername={supervisorUsername}
+            supervisorPassword={supervisorPassword}
           />
         )}
 

@@ -33,6 +33,7 @@ type GradeSettings = {
 type GradeCeiling = 'maxCard' | 'maxActivity' | 'maxTheoryStudy' | 'maxPracticalStudy' | 'maxTheoryExam' | 'maxPracticalExam' | 'maxLabCommitment';
 
 type GradeComponent = 'card' | 'activity' | 'theoryStudy' | 'practicalStudy' | 'theoryExam' | 'practicalExam' | 'labCommitment';
+type GradeSortKey = GradeComponent | 'total';
 type GradeRecord = {
   id: number | string;
   subject: string;
@@ -41,6 +42,13 @@ type GradeRecord = {
   score: number;
   max_score: number;
   updated_at: string;
+};
+type GradeRegisterRow = {
+  student: TeacherStudent;
+  scores: Partial<Record<GradeComponent, GradeRecord>>;
+  total: number;
+  maximumTotal: number;
+  enteredCount: number;
 };
 type GradeImportReport = {
   imported: number;
@@ -94,6 +102,13 @@ const componentOptions: Array<{ key: GradeComponent; includeKey: keyof Pick<
   { key: 'practicalExam', includeKey: 'includePracticalExam' },
   { key: 'labCommitment', includeKey: 'includeLabCommitment' },
 ];
+
+const normalizeStudentIdentifier = (value: unknown) => String(value ?? '')
+  .trim()
+  .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+  .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+  .replace(/\D/g, '')
+  .replace(/^0+/, '');
 
 const getComponentMaximum = (settings: GradeSettings, component: GradeComponent) => {
   switch (component) {
@@ -149,6 +164,9 @@ export default function TeacherGradesPanel({
   const [selectedComponent, setSelectedComponent] = useState<GradeComponent>('card');
   const [gradeComponentFilter, setGradeComponentFilter] = useState<GradeComponent | ''>('');
   const [gradeStudentSearch, setGradeStudentSearch] = useState('');
+  const [gradeRegisterSearch, setGradeRegisterSearch] = useState('');
+  const [gradeRegisterSort, setGradeRegisterSort] = useState<GradeSortKey>('total');
+  const [gradeRegisterDirection, setGradeRegisterDirection] = useState<'desc' | 'asc'>('desc');
   const [score, setScore] = useState('');
   const [loading, setLoading] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -193,6 +211,9 @@ export default function TeacherGradesPanel({
         'grade-component-disabled': 'هذا المكوّن غير مفعّل في إعدادات المادة.',
         'grade-exceeds-maximum': 'العلامة المدخلة تتجاوز السقف المحدد للمكوّن.',
         'invalid-grade': 'تحقق من الطالب والمكوّن والعلامة المدخلة.',
+          'student-lookup-failed': 'تعذر جلب قائمة الطلاب للتحقق من الرقم الجامعي والسنة. لم تُحفظ العلامة.',
+          'student-status-load-failed': 'تعذر التحقق من حالة الطالب للمادة. لم تُحفظ العلامة.',
+          'student-not-found': 'لم يُعثر على الطالب. تحقق من الرقم الجامعي أو أعد تنزيل قائمة الطلاب.',
         'student-year-mismatch': 'الطالب لا ينتمي إلى سنة المادة المحددة.',
         'teacher-grade-save-failed': 'تعذر حفظ العلامة.',
         'invalid-grade-import': 'ملف العلامات غير صالح. تأكد من وجود الرقم الجامعي والعلامة وعدم تكرار الرقم.',
@@ -205,7 +226,11 @@ export default function TeacherGradesPanel({
         'teacher-grade-notifications-students-mismatch': 'تعذر التحقق من السنة الدراسية لبعض الطلاب، ولم تُرسل الإشعارات.',
         'teacher-grade-notification-failed': 'تعذر إرسال إشعارات العلامات. لم يتم تأكيد الإرسال.',
       };
-      throw new Error(errors[result.error ?? ''] ?? 'حدث خطأ أثناء تنفيذ الطلب. حاول مرة أخرى.');
+      const unmatchedIds = Array.isArray(result.unmatchedIds) ? result.unmatchedIds.map(String) : [];
+      const message = result.error === 'grade-import-students-unmatched' && unmatchedIds.length
+        ? `تعذر مطابقة الأرقام الجامعية التالية مع طلاب المادة: ${unmatchedIds.join('، ')}. لم تُحفظ أي علامة.`
+        : errors[result.error ?? ''] ?? 'حدث خطأ أثناء تنفيذ الطلب. حاول مرة أخرى.';
+      throw new Error(message);
     }
     return result;
   }, [username, password]);
@@ -241,6 +266,9 @@ export default function TeacherGradesPanel({
     setShowStudentsWithoutGrade(false);
     setGradeComponentFilter('');
     setGradeStudentSearch('');
+    setGradeRegisterSearch('');
+    setGradeRegisterSort('total');
+    setGradeRegisterDirection('desc');
     setScore('');
     setEditingGrade(null);
     setPendingGradeImport(null);
@@ -269,21 +297,93 @@ export default function TeacherGradesPanel({
     if (!availableComponents.some((component) => component.key === selectedComponent)) {
       setSelectedComponent('card');
     }
+    if (gradeRegisterSort !== 'total' && !availableComponents.some((component) => component.key === gradeRegisterSort)) {
+      setGradeRegisterSort('total');
+    }
     setTemplateComponents((current) => {
       const available = availableComponents.map((component) => component.key);
       if (current === null) return loading ? null : available;
       return current.filter((component) => available.includes(component));
     });
-  }, [availableComponents, loading, selectedComponent]);
+  }, [availableComponents, gradeRegisterSort, loading, selectedComponent]);
   const selectedTemplateComponents = templateComponents ?? availableComponents.map((component) => component.key);
   const maximum = getComponentMaximum(settings, selectedComponent);
   const visibleGrades = grades.filter((grade) => grade.subject === selectedSubject);
   const sortedStudents = useMemo(() => [...students].sort((first, second) =>
     first.fullName.localeCompare(second.fullName, 'ar', { sensitivity: 'base' })
     || first.id.localeCompare(second.id, 'ar')), [students]);
+  const studentsById = useMemo(() => new Map(sortedStudents.map((student) => [student.id, student])), [sortedStudents]);
+  const studentsByNormalizedId = useMemo(() => {
+    const byNormalizedId = new Map<string, TeacherStudent>();
+    const ambiguousIds = new Set<string>();
+    for (const student of sortedStudents) {
+      const normalizedId = normalizeStudentIdentifier(student.id);
+      if (!normalizedId || ambiguousIds.has(normalizedId)) continue;
+      const existing = byNormalizedId.get(normalizedId);
+      if (existing && existing.id !== student.id) {
+        byNormalizedId.delete(normalizedId);
+        ambiguousIds.add(normalizedId);
+      } else {
+        byNormalizedId.set(normalizedId, student);
+      }
+    }
+    return byNormalizedId;
+  }, [sortedStudents]);
+  const gradesByStudent = useMemo(() => {
+    const byStudent = new Map<string, Partial<Record<GradeComponent, GradeRecord>>>();
+    for (const grade of visibleGrades) {
+      const studentId = studentsById.get(grade.student_id)?.id
+        ?? studentsByNormalizedId.get(normalizeStudentIdentifier(grade.student_id))?.id
+        ?? grade.student_id;
+      const studentGrades = byStudent.get(studentId) ?? {};
+      studentGrades[grade.component] = grade;
+      byStudent.set(studentId, studentGrades);
+    }
+    return byStudent;
+  }, [studentsById, studentsByNormalizedId, visibleGrades]);
+  const maximumGradeTotal = availableComponents.reduce(
+    (total, component) => total + getComponentMaximum(settings, component.key),
+    0
+  );
+  const gradeRegisterRows = useMemo(() => {
+    const query = gradeRegisterSearch.trim().toLocaleLowerCase();
+    const rows: GradeRegisterRow[] = sortedStudents
+      .filter((student) => !query || `${student.fullName} ${student.id}`.toLocaleLowerCase().includes(query))
+      .map((student) => {
+        const scores = gradesByStudent.get(student.id) ?? {};
+        const enteredComponents = availableComponents.filter(({ key }) => scores[key]);
+        return {
+          student,
+          scores,
+          total: enteredComponents.reduce((sum, { key }) => sum + Number(scores[key]?.score ?? 0), 0),
+          maximumTotal: maximumGradeTotal,
+          enteredCount: enteredComponents.length,
+        };
+      });
+    return rows.sort((first, second) => {
+      const firstScore = gradeRegisterSort === 'total'
+        ? (first.enteredCount ? first.total : null)
+        : first.scores[gradeRegisterSort]?.score ?? null;
+      const secondScore = gradeRegisterSort === 'total'
+        ? (second.enteredCount ? second.total : null)
+        : second.scores[gradeRegisterSort]?.score ?? null;
+      if (firstScore === null) return secondScore === null ? first.student.fullName.localeCompare(second.student.fullName, 'ar') : 1;
+      if (secondScore === null) return -1;
+      const difference = gradeRegisterDirection === 'desc' ? secondScore - firstScore : firstScore - secondScore;
+      return difference || first.student.fullName.localeCompare(second.student.fullName, 'ar');
+    });
+  }, [availableComponents, gradeRegisterDirection, gradeRegisterSearch, gradeRegisterSort, gradesByStudent, maximumGradeTotal, sortedStudents]);
+  const missingStudentsByComponent = useMemo(() => availableComponents.map(({ key }) => ({
+    component: key,
+    names: sortedStudents
+      .filter((student) => !gradesByStudent.get(student.id)?.[key])
+      .map((student) => student.fullName || student.id),
+  })), [availableComponents, gradesByStudent, sortedStudents]);
   const gradedStudentIdsForSelectedComponent = useMemo(() => new Set(visibleGrades
     .filter((grade) => grade.component === selectedComponent)
-    .map((grade) => grade.student_id)), [selectedComponent, visibleGrades]);
+    .map((grade) => studentsById.get(grade.student_id)?.id
+      ?? studentsByNormalizedId.get(normalizeStudentIdentifier(grade.student_id))?.id
+      ?? grade.student_id)), [selectedComponent, studentsById, studentsByNormalizedId, visibleGrades]);
   const filteredEntryStudents = useMemo(() => {
     const query = studentSearch.trim().toLocaleLowerCase();
     return sortedStudents.filter((student) =>
@@ -294,20 +394,28 @@ export default function TeacherGradesPanel({
     const query = gradeStudentSearch.trim().toLocaleLowerCase();
     return visibleGrades
       .filter((grade) => (!gradeComponentFilter || grade.component === gradeComponentFilter)
-        && (!query || `${students.find((student) => student.id === grade.student_id)?.fullName ?? ''} ${grade.student_id}`.toLocaleLowerCase().includes(query)))
+        && (!query || `${studentsById.get(grade.student_id)?.fullName
+          ?? studentsByNormalizedId.get(normalizeStudentIdentifier(grade.student_id))?.fullName
+          ?? ''} ${grade.student_id}`.toLocaleLowerCase().includes(query)))
       .sort((first, second) => {
-        const firstName = students.find((student) => student.id === first.student_id)?.fullName ?? first.student_id;
-        const secondName = students.find((student) => student.id === second.student_id)?.fullName ?? second.student_id;
+        const firstName = studentsById.get(first.student_id)?.fullName
+          ?? studentsByNormalizedId.get(normalizeStudentIdentifier(first.student_id))?.fullName
+          ?? first.student_id;
+        const secondName = studentsById.get(second.student_id)?.fullName
+          ?? studentsByNormalizedId.get(normalizeStudentIdentifier(second.student_id))?.fullName
+          ?? second.student_id;
         return firstName.localeCompare(secondName, 'ar', { sensitivity: 'base' })
           || first.student_id.localeCompare(second.student_id, 'ar')
           || first.component.localeCompare(second.component);
       });
-  }, [gradeComponentFilter, gradeStudentSearch, students, visibleGrades]);
+  }, [gradeComponentFilter, gradeStudentSearch, studentsById, studentsByNormalizedId, visibleGrades]);
   const visibleGradeRows = useMemo(() => {
     if (!gradeComponentFilter) {
       return sortedVisibleGrades.map((grade) => ({
         studentId: grade.student_id,
-        studentName: students.find((student) => student.id === grade.student_id)?.fullName ?? grade.student_id,
+        studentName: studentsById.get(grade.student_id)?.fullName
+          ?? studentsByNormalizedId.get(normalizeStudentIdentifier(grade.student_id))?.fullName
+          ?? grade.student_id,
         component: grade.component,
         grade,
       }));
@@ -315,7 +423,12 @@ export default function TeacherGradesPanel({
     const query = gradeStudentSearch.trim().toLocaleLowerCase();
     const gradesByStudent = new Map(visibleGrades
       .filter((grade) => grade.component === gradeComponentFilter)
-      .map((grade) => [grade.student_id, grade]));
+      .map((grade) => [
+        studentsById.get(grade.student_id)?.id
+          ?? studentsByNormalizedId.get(normalizeStudentIdentifier(grade.student_id))?.id
+          ?? grade.student_id,
+        grade,
+      ]));
     return sortedStudents
       .filter((student) => !query || `${student.fullName} ${student.id}`.toLocaleLowerCase().includes(query))
       .map((student) => ({
@@ -324,7 +437,7 @@ export default function TeacherGradesPanel({
         component: gradeComponentFilter,
         grade: gradesByStudent.get(student.id),
       }));
-  }, [gradeComponentFilter, gradeStudentSearch, sortedStudents, sortedVisibleGrades, students, visibleGrades]);
+  }, [gradeComponentFilter, gradeStudentSearch, sortedStudents, sortedVisibleGrades, studentsById, studentsByNormalizedId, visibleGrades]);
   const configured = Object.prototype.hasOwnProperty.call(settingsBySubject, selectedSubject);
 
   const updateSetting = (key: keyof GradeSettings, value: boolean | number) => {
@@ -397,7 +510,9 @@ export default function TeacherGradesPanel({
   };
 
   const beginEditGrade = (grade: GradeRecord) => {
-    setSelectedStudent(grade.student_id);
+    setSelectedStudent(studentsById.get(grade.student_id)?.id
+      ?? studentsByNormalizedId.get(normalizeStudentIdentifier(grade.student_id))?.id
+      ?? grade.student_id);
     setSelectedComponent(grade.component);
     setScore(String(grade.score));
     setEditingGrade({ studentId: grade.student_id, component: grade.component });
@@ -411,7 +526,9 @@ export default function TeacherGradesPanel({
   };
 
   const deleteOneGrade = async (grade: GradeRecord) => {
-    const studentName = students.find((student) => student.id === grade.student_id)?.fullName ?? grade.student_id;
+    const studentName = studentsById.get(grade.student_id)?.fullName
+      ?? studentsByNormalizedId.get(normalizeStudentIdentifier(grade.student_id))?.fullName
+      ?? grade.student_id;
     if (!window.confirm(`هل تريد حذف ${componentLabels[grade.component]} للطالب ${studentName}؟`)) return;
     const key = `${grade.student_id}:${grade.component}`;
     setDeletingGrade(key);
@@ -541,14 +658,13 @@ export default function TeacherGradesPanel({
       header.font = { name: 'Arial', bold: true, color: { argb: 'FFFFFFFF' } };
       header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
       header.alignment = { horizontal: 'center', vertical: 'middle' };
-      const existingGrades = new Map(visibleGrades.map((grade) => [`${grade.student_id}:${grade.component}`, grade.score]));
       worksheet.addRows(students.map((student, index) => ({
         sequence: index + 1,
         studentId: student.id,
         fullName: student.fullName,
         ...Object.fromEntries(selectedTemplateComponents.map((component) => [
           component,
-          existingGrades.get(`${student.id}:${component}`) ?? null,
+          gradesByStudent.get(student.id)?.[component]?.score ?? null,
         ])),
       })));
       worksheet.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3, column: lastColumn } };
@@ -583,8 +699,8 @@ export default function TeacherGradesPanel({
   };
 
   const downloadGradeRegister = async () => {
-    if (!students.length) {
-      setNotice({ message: 'لا يوجد طلاب في المادة لتنزيل الرصد.', type: 'error' });
+    if (!gradeRegisterRows.length) {
+      setNotice({ message: 'لا يوجد طلاب مطابقون للتصفية الحالية لتنزيل الرصد.', type: 'error' });
       return;
     }
     if (!availableComponents.length) {
@@ -609,6 +725,7 @@ export default function TeacherGradesPanel({
           key,
           width: 26,
         })),
+        { header: `المحصلة (من ${maximumGradeTotal})`, key: 'total', width: 18 },
       ];
       worksheet.columns = columns;
       worksheet.mergeCells(1, 1, 1, columns.length);
@@ -627,15 +744,12 @@ export default function TeacherGradesPanel({
       headerRow.font = { name: 'Arial', bold: true, color: { argb: 'FFFFFFFF' } };
       headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F766E' } };
       headerRow.alignment = { horizontal: 'center', vertical: 'middle' };
-      const existingGrades = new Map(visibleGrades.map((grade) => [`${grade.student_id}:${grade.component}`, grade.score]));
-      worksheet.addRows(sortedStudents.map((student, index) => ({
+      worksheet.addRows(gradeRegisterRows.map((row, index) => ({
         sequence: index + 1,
-        studentId: student.id,
-        fullName: student.fullName,
-        ...Object.fromEntries(availableComponents.map(({ key }) => [
-          key,
-          existingGrades.get(`${student.id}:${key}`) ?? null,
-        ])),
+        studentId: row.student.id,
+        fullName: row.student.fullName,
+        ...Object.fromEntries(availableComponents.map(({ key }) => [key, row.scores[key]?.score ?? null])),
+        total: row.enteredCount ? row.total : null,
       })));
       worksheet.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3, column: columns.length } };
       worksheet.eachRow((row, rowNumber) => {
@@ -659,7 +773,9 @@ export default function TeacherGradesPanel({
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       logGradeActivity('teacher_grade_register_downloaded', {
         subject: selectedSubject,
-        studentCount: sortedStudents.length,
+        studentCount: gradeRegisterRows.length,
+        sortedBy: gradeRegisterSort,
+        direction: gradeRegisterDirection,
         components: availableComponents.map(({ key }) => key),
       });
     } catch (error) {
@@ -722,6 +838,19 @@ export default function TeacherGradesPanel({
       }
 
       const roster = new Map(students.map((student) => [student.id, student]));
+      const rosterByNormalizedId = new Map<string, TeacherStudent>();
+      const ambiguousRosterIds = new Set<string>();
+      for (const student of students) {
+        const normalizedId = normalizeStudentIdentifier(student.id);
+        if (!normalizedId || ambiguousRosterIds.has(normalizedId)) continue;
+        const existingStudent = rosterByNormalizedId.get(normalizedId);
+        if (existingStudent && existingStudent.id !== student.id) {
+          rosterByNormalizedId.delete(normalizedId);
+          ambiguousRosterIds.add(normalizedId);
+        } else {
+          rosterByNormalizedId.set(normalizedId, student);
+        }
+      }
       const entriesByComponent = new Map<GradeComponent, Map<string, number>>();
       const enteredByComponent = new Map<GradeComponent, Set<string>>();
       const exceeded: GradeImportReport['exceeded'] = [];
@@ -735,14 +864,17 @@ export default function TeacherGradesPanel({
       const seenIds = new Set<string>();
       worksheet.eachRow((row, rowNumber) => {
         if (rowNumber <= headerRowNumber) return;
-        const studentId = String(row.getCell(studentIdColumn).text ?? '').trim();
-        if (!studentId) return;
-        if (!roster.has(studentId)) {
-          unmatchedIds.add(studentId);
+        const importedStudentId = String(row.getCell(studentIdColumn).text ?? '').trim();
+        if (!importedStudentId) return;
+        const normalizedId = normalizeStudentIdentifier(importedStudentId);
+        const matchedStudent = ambiguousRosterIds.has(normalizedId) ? undefined : rosterByNormalizedId.get(normalizedId);
+        if (!matchedStudent) {
+          unmatchedIds.add(importedStudentId);
           return;
         }
+        const studentId = matchedStudent.id;
         if (seenIds.has(studentId)) {
-          duplicateIds.add(studentId);
+          duplicateIds.add(importedStudentId);
           return;
         }
         seenIds.add(studentId);
@@ -751,8 +883,12 @@ export default function TeacherGradesPanel({
           if (rawScore === null || rawScore === undefined || String(rawScore).trim() === '') {
             return;
           }
-          enteredByComponent.get(component)?.add(studentId);
-          const numericScore = typeof rawScore === 'number' ? rawScore : Number(String(rawScore).replace(',', '.').trim());
+          const scoreText = String(rawScore)
+            .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+            .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+            .replace(',', '.')
+            .trim();
+          const numericScore = typeof rawScore === 'number' ? rawScore : Number(scoreText);
           const studentName = roster.get(studentId)?.fullName ?? studentId;
           if (!Number.isFinite(numericScore) || numericScore < 0) {
             const report = invalid.find((item) => item.component === component);
@@ -764,6 +900,7 @@ export default function TeacherGradesPanel({
             if (report) report.entries.push(entry);
             else exceeded.push({ component, entries: [entry] });
           } else {
+            enteredByComponent.get(component)?.add(studentId);
             entriesByComponent.get(component)?.set(studentId, numericScore);
           }
         });
@@ -831,21 +968,27 @@ export default function TeacherGradesPanel({
         savedGrades.forEach((grade) => updated.set(`${grade.student_id}:${grade.component}:${grade.subject}`, grade));
         return [...updated.values()];
       });
+      setGradeImportReport((current) => current ? { ...current, imported: savedGrades.length } : null);
+      setPendingGradeImport(null);
 
-      const notificationResult = await request({ action: 'notify-grades', subject: selectedSubject });
-      const notifiedCount = Number(notificationResult.notifiedCount ?? 0);
       logGradeActivity('teacher_grades_import_approved', {
         subject: selectedSubject,
         fileName: pendingGradeImport.fileName,
         importedCount: savedGrades.length,
-        notifiedCount,
       });
-      setGradeImportReport((current) => current ? { ...current, imported: savedGrades.length } : null);
-      setPendingGradeImport(null);
-      setNotice({
-        message: `تمت الموافقة وحفظ ${savedGrades.length} علامة ونشرها إلى ${notifiedCount} طالب.`,
-        type: 'success',
-      });
+      try {
+        const notificationResult = await request({ action: 'notify-grades', subject: selectedSubject });
+        const notifiedCount = Number(notificationResult.notifiedCount ?? 0);
+        setNotice({
+          message: `تم حفظ ${savedGrades.length} علامة وإرسال الإشعار إلى ${notifiedCount} طالب.`,
+          type: 'success',
+        });
+      } catch (error) {
+        setNotice({
+          message: `تم حفظ ${savedGrades.length} علامة بنجاح، لكن تعذر إرسال الإشعارات: ${error instanceof Error ? error.message : 'تعذر الإرسال.'}`,
+          type: 'error',
+        });
+      }
     } catch (error) {
       setNotice({ message: error instanceof Error ? error.message : 'تعذر اعتماد ورفع العلامات.', type: 'error' });
     } finally {
@@ -940,9 +1083,6 @@ export default function TeacherGradesPanel({
           <button type="button" className="teacher-grade-save-button" onClick={() => void downloadGradeTemplate()} disabled={!students.length || !selectedTemplateComponents.length || importingGrades}>
             <Download size={17} aria-hidden="true" /> تنزيل قائمة الطلاب
           </button>
-          <button type="button" className="teacher-grade-save-button" onClick={() => void downloadGradeRegister()} disabled={!configured || !students.length || exportingGradeRegister || importingGrades}>
-            <Download size={17} aria-hidden="true" /> {exportingGradeRegister ? 'جارٍ تجهيز الرصد...' : 'تنزيل الرصد النهائي'}
-          </button>
           <label className={`teacher-grade-upload-button${!configured || importingGrades ? ' is-disabled' : ''}`}>
             <FileUp size={17} aria-hidden="true" /> {importingGrades ? 'جارٍ استيراد العلامات...' : 'رفع ملف العلامات'}
             <input
@@ -1023,6 +1163,69 @@ export default function TeacherGradesPanel({
             </div>
           </div>
         )}
+      </section>
+
+      <section className="teacher-panel teacher-grade-register">
+        <div className="teacher-panel-heading">
+          <div>
+            <h2>كشف علامات الطلاب — {selectedSubject}</h2>
+            <p>يعرض العلامات المنشورة لكل طالب، والفراغ يعني أن علامة هذا المكوّن لم تُسجّل بعد.</p>
+          </div>
+          <button type="button" className="teacher-grade-save-button" onClick={() => void downloadGradeRegister()} disabled={!configured || !gradeRegisterRows.length || exportingGradeRegister}>
+            <Download size={17} aria-hidden="true" /> {exportingGradeRegister ? 'جارٍ تجهيز الرصد...' : 'تنزيل هذا الكشف'}
+          </button>
+        </div>
+        <div className="teacher-grade-register-controls">
+          <label>
+            <span>بحث عن طالب</span>
+            <input type="search" value={gradeRegisterSearch} onChange={(event) => setGradeRegisterSearch(event.target.value)} placeholder="الاسم أو الرقم الجامعي" />
+          </label>
+          <label>
+            <span>ترتيب حسب</span>
+            <select value={gradeRegisterSort} onChange={(event) => setGradeRegisterSort(event.target.value as GradeSortKey)}>
+              <option value="total">المحصلة</option>
+              {availableComponents.map(({ key }) => <option key={key} value={key}>{componentLabels[key]}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>اتجاه الترتيب</span>
+            <select value={gradeRegisterDirection} onChange={(event) => setGradeRegisterDirection(event.target.value as 'desc' | 'asc')}>
+              <option value="desc">الأعلى إلى الأدنى</option>
+              <option value="asc">الأدنى إلى الأعلى</option>
+            </select>
+          </label>
+        </div>
+        <div className="teacher-grade-missing-list">
+          {missingStudentsByComponent.map(({ component, names }) => (
+            <details key={component}>
+              <summary>{componentLabels[component]}: لم تُسجّل لـ {names.length} طالب</summary>
+              <p>{names.length ? names.join('، ') : 'تم تسجيل علامة لجميع الطلاب.'}</p>
+            </details>
+          ))}
+        </div>
+        {gradeRegisterRows.length ? (
+          <div className="teacher-table-wrap is-active teacher-grade-register-table-wrap">
+            <table className="teacher-table teacher-grade-register-table">
+              <thead><tr>
+                <th>التسلسل</th><th>الرقم الجامعي</th><th>اسم الطالب</th>
+                {availableComponents.map(({ key }) => <th key={key}>{componentLabels[key]}<small>من {getComponentMaximum(settings, key)}</small></th>)}
+                <th>المحصلة</th>
+              </tr></thead>
+              <tbody>{gradeRegisterRows.map((row, index) => (
+                <tr key={row.student.id}>
+                  <td>{index + 1}</td>
+                  <td>{row.student.id}</td>
+                  <td>{row.student.fullName || 'غير مسجل'}</td>
+                  {availableComponents.map(({ key }) => <td key={key}>{row.scores[key]?.score ?? '—'}</td>)}
+                  <td>
+                    <strong>{row.enteredCount ? row.total : '—'} / {row.maximumTotal}</strong>
+                    <small>{row.enteredCount} / {availableComponents.length} مكونات</small>
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <p className="teacher-grade-hint">{students.length ? 'لا توجد نتائج تطابق البحث.' : 'لم يتم تحميل طلاب هذه المادة.'}</p>}
       </section>
 
       <section className="teacher-panel">

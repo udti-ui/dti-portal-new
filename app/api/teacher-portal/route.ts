@@ -49,11 +49,18 @@ type TeacherPortalRequest = {
 
 const clean = (value: unknown) => String(value ?? '').trim();
 const normalized = (value: unknown) => clean(value).replace(/\s+/g, '').toLocaleLowerCase();
+const normalizeStudentIdentifier = (value: unknown) => {
+  const normalizedIdentifier = clean(value)
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)))
+    .replace(/\D/g, '');
+  return normalizedIdentifier.replace(/^0+/, '') || '';
+};
 const errorResponse = (error: string, status: number) => NextResponse.json({ success: false, error }, { status });
 const normalizeYear = (value: unknown): 'أولى' | 'ثانية' | '' => {
   const year = clean(value).replace(/\s+/g, '').toLocaleLowerCase();
   if (['1', '١'].includes(year) || year.includes('اولى') || year.includes('أولى') || year.includes('first')) return 'أولى';
-  if (['2', '٢'].includes(year) || year.includes('ثانية') || year.includes('second')) return 'ثانية';
+  if (['2', '٢'].includes(year) || year.includes('ثانية') || year.includes('ثانيه') || year.includes('second')) return 'ثانية';
   return '';
 };
 const getAssignmentLabel = (name: string, year: string) => `${name} · ${year}`;
@@ -113,6 +120,67 @@ const getStudentName = (student: Record<string, unknown>) => [
 const getStudentYear = (student: Record<string, unknown>) => normalizeYear(
   student['السنه الدراسية'] ?? student['السنة الدراسية'] ?? student.year ?? student.student_year
 );
+const getStudentYearQueryValues = (year: 'أولى' | 'ثانية') => year === 'أولى'
+  ? ['أولى', 'اولى', 'الأولى', 'الاولى', 'سنة أولى', 'السنة الأولى', 'السنه الاولى', '1', '١', 'first']
+  : ['ثانية', 'الثانية', 'سنة ثانية', 'السنة الثانية', 'السنه الثانيه', '2', '٢', 'second'];
+const readEligibleGradeStudentIds = async (
+  supabase: NonNullable<ReturnType<typeof createSupabaseAdminClient>>,
+  subjectId: string,
+  year: 'أولى' | 'ثانية'
+) => {
+  const studentIdsByNormalizedId = new Map<string, string>();
+  const ambiguousIds = new Set<string>();
+  const addStudentId = (value: unknown) => {
+    const studentId = clean(value);
+    const normalizedId = normalizeStudentIdentifier(studentId);
+    if (!studentId || !normalizedId || ambiguousIds.has(normalizedId)) return;
+    const existingId = studentIdsByNormalizedId.get(normalizedId);
+    if (existingId && existingId !== studentId) {
+      studentIdsByNormalizedId.delete(normalizedId);
+      ambiguousIds.add(normalizedId);
+      return;
+    }
+    studentIdsByNormalizedId.set(normalizedId, studentId);
+  };
+  for (let offset = 0; offset < 100000; offset += 500) {
+    const { data, error } = await supabase.from('students')
+      .select('"الرقم الجامعي", "السنه الدراسية"')
+      .in('السنه الدراسية', getStudentYearQueryValues(year))
+      .order('الرقم الجامعي')
+      .range(offset, offset + 499);
+    if (error) return { studentIdsByNormalizedId, ambiguousIds, error };
+    for (const student of data ?? []) {
+      const record = student as Record<string, unknown>;
+      if (getStudentYear(record) === year) addStudentId(record['الرقم الجامعي']);
+    }
+    if ((data ?? []).length < 500) break;
+  }
+
+  const carryingStudentIds = new Set<string>();
+  for (let offset = 0; offset < 100000; offset += 500) {
+    const { data, error } = await supabase.from('student_subject_statuses')
+      .select('student_id')
+      .eq('subject_id', subjectId)
+      .in('status', ['حامل', 'مرفع'])
+      .range(offset, offset + 499);
+    if (error) return { studentIdsByNormalizedId, ambiguousIds, error };
+    for (const status of data ?? []) {
+      const studentId = clean(status.student_id);
+      if (studentId) carryingStudentIds.add(studentId);
+    }
+    if ((data ?? []).length < 500) break;
+  }
+
+  const carryingIds = [...carryingStudentIds];
+  for (let offset = 0; offset < carryingIds.length; offset += 250) {
+    const { data, error } = await supabase.from('students')
+      .select('"الرقم الجامعي"')
+      .in('الرقم الجامعي', carryingIds.slice(offset, offset + 250));
+    if (error) return { studentIdsByNormalizedId, ambiguousIds, error };
+    for (const student of data ?? []) addStudentId((student as Record<string, unknown>)['الرقم الجامعي']);
+  }
+  return { studentIdsByNormalizedId, ambiguousIds, error: null };
+};
 const attendanceKey = (studentId: string, subject: string, date: string) => [
   studentId,
   normalized(subject),
@@ -415,35 +483,56 @@ export async function POST(request: Request) {
       }
       if (!gradeRows.length) return errorResponse('teacher-grade-notifications-no-grades', 409);
 
-      const studentIds = [...new Set(gradeRows.map((grade) => clean(grade.student_id)).filter(Boolean))];
+      const gradeStudentIds = new Set(gradeRows
+        .map((grade) => normalizeStudentIdentifier(grade.student_id))
+        .filter(Boolean));
       const studentsById = new Map<string, Record<string, unknown>>();
-      for (let offset = 0; offset < studentIds.length; offset += 500) {
+      for (let offset = 0; offset < 100000; offset += 500) {
         const { data, error } = await supabase.from('students')
           .select('"الرقم الجامعي", "اسم الطالب", "اسم الاب", "الكنية", "السنه الدراسية"')
-          .in('الرقم الجامعي', studentIds.slice(offset, offset + 500));
+          .range(offset, offset + 499);
         if (error) {
           console.error('TEACHER_GRADE_NOTIFICATION_STUDENTS_LOAD_FAILED:', error.message);
           return errorResponse('teacher-grade-notification-failed', 500);
         }
         for (const student of data ?? []) {
           const record = student as Record<string, unknown>;
-          const studentId = clean(record['الرقم الجامعي']);
-          if (studentId && getStudentYear(record) === assignment.year) studentsById.set(studentId, record);
+          const studentId = normalizeStudentIdentifier(record['الرقم الجامعي'] ?? record.student_id ?? record.studentId);
+          if (studentId && gradeStudentIds.has(studentId) && getStudentYear(record) === assignment.year) {
+            studentsById.set(studentId, record);
+          }
         }
+        if ((data ?? []).length < 500) break;
       }
-      if (studentsById.size !== studentIds.length) {
+
+      const { data: carryingStatuses, error: carryingStatusesError } = await supabase.from('student_subject_statuses')
+        .select('student_id')
+        .eq('subject_id', assignment.id)
+        .in('status', ['حامل', 'مرفع']);
+      if (carryingStatusesError) {
+        console.error('TEACHER_GRADE_NOTIFICATION_CARRY_STATUS_LOAD_FAILED:', carryingStatusesError.message);
+        return errorResponse('teacher-grade-notification-failed', 500);
+      }
+      const carryingStudentIds = new Set((carryingStatuses ?? [])
+        .map((row) => normalizeStudentIdentifier(row.student_id))
+        .filter(Boolean));
+
+      if ([...gradeStudentIds].some((studentId) => !studentsById.has(studentId) && !carryingStudentIds.has(studentId))) {
         return errorResponse('teacher-grade-notifications-students-mismatch', 409);
       }
 
       const gradesByStudent = new Map<string, Array<{ component: string; score: number; max_score: number }>>();
       for (const grade of gradeRows) {
-        if (!studentsById.has(grade.student_id)) continue;
-        const studentGrades = gradesByStudent.get(grade.student_id) ?? [];
+        const normalizedStudentId = normalizeStudentIdentifier(grade.student_id);
+        if (!normalizedStudentId) continue;
+        if (!studentsById.has(normalizedStudentId) && !carryingStudentIds.has(normalizedStudentId)) continue;
+        const studentGrades = gradesByStudent.get(normalizedStudentId) ?? [];
         studentGrades.push(grade);
-        gradesByStudent.set(grade.student_id, studentGrades);
+        gradesByStudent.set(normalizedStudentId, studentGrades);
       }
       const notifications = [...gradesByStudent.entries()].map(([studentId, studentGrades]) => {
         const student = studentsById.get(studentId);
+        const canonicalStudentId = clean(student?.['الرقم الجامعي'] ?? studentId);
         const gradeDetails = studentGrades.map((grade) => {
           const component = gradeComponents[grade.component as GradeComponent];
           return `${component.label}: ${grade.score} / ${grade.max_score}`;
@@ -451,7 +540,7 @@ export async function POST(request: Request) {
         return {
           teacher_id: teacher.id,
           teacher_name: teacher.teacher_name,
-          student_id: studentId,
+          student_id: canonicalStudentId,
           student_name: student ? getStudentName(student) : '',
           subject: assignment.name,
           student_year: assignment.year,
@@ -488,6 +577,7 @@ export async function POST(request: Request) {
     if (body.action === 'save-grade') {
       const assignment = assignments.find((item) => item.label === clean(body.subject));
       const studentId = clean(body.studentId);
+      const normalizedStudentId = normalizeStudentIdentifier(studentId);
       const requestedComponent = clean(body.gradeComponent);
       const component = Object.prototype.hasOwnProperty.call(gradeComponents, requestedComponent)
         ? requestedComponent as GradeComponent
@@ -497,20 +587,48 @@ export async function POST(request: Request) {
       if (!assignment || !studentId || !componentInfo || typeof score !== 'number' || !Number.isFinite(score) || score < 0) {
         return errorResponse('invalid-grade', 400);
       }
-      const { data: student, error: studentError } = await supabase.from('students')
-        .select('"السنه الدراسية"')
-        .eq('الرقم الجامعي', studentId).maybeSingle();
-      if (studentError) return errorResponse('student-lookup-failed', 500);
-      if (!student) return errorResponse('student-not-found', 404);
-      if (getStudentYear(student as Record<string, unknown>) !== assignment.year) {
+      const studentLookupValues = [...new Set([studentId, normalizedStudentId].filter(Boolean))];
+      const { data: studentMatches, error: studentError } = await supabase.from('students')
+        .select('"الرقم الجامعي", "السنه الدراسية"')
+        .in('الرقم الجامعي', studentLookupValues);
+      if (studentError) {
+        console.error('TEACHER_GRADE_STUDENT_LOOKUP_FAILED:', studentError.message);
+        return errorResponse('student-lookup-failed', 500);
+      }
+      const student = (studentMatches ?? []).find((row) =>
+        clean((row as Record<string, unknown>)['الرقم الجامعي']) === studentId
+      ) ?? (studentMatches ?? []).find((row) =>
+        normalizeStudentIdentifier((row as Record<string, unknown>)['الرقم الجامعي']
+          ?? (row as Record<string, unknown>).student_id
+          ?? (row as Record<string, unknown>).studentId) === normalizedStudentId
+      ) ?? null;
+      let canonicalStudentId = clean((student as Record<string, unknown> | null)?.['الرقم الجامعي']);
+      let validatedByRoster = false;
+      if (!student) {
+        const roster = await readEligibleGradeStudentIds(supabase, assignment.id, assignment.year);
+        if (roster.error) {
+          console.error('TEACHER_GRADE_STUDENT_ROSTER_LOAD_FAILED:', roster.error.message);
+          return errorResponse('student-lookup-failed', 500);
+        }
+        canonicalStudentId = roster.ambiguousIds.has(normalizedStudentId)
+          ? ''
+          : roster.studentIdsByNormalizedId.get(normalizedStudentId) ?? '';
+        if (!canonicalStudentId) return errorResponse('student-not-found', 404);
+        validatedByRoster = true;
+      }
+      if (!validatedByRoster && getStudentYear(student as Record<string, unknown>) !== assignment.year) {
         const { data: carryingStatus, error: statusError } = await supabase
           .from('student_subject_statuses')
           .select('status')
-          .eq('student_id', studentId)
+          .eq('student_id', canonicalStudentId)
           .eq('subject_id', assignment.id)
           .in('status', ['حامل', 'مرفع'])
           .maybeSingle();
-        if (statusError || !carryingStatus) return errorResponse('student-year-mismatch', 403);
+        if (statusError) {
+          console.error('TEACHER_GRADE_STUDENT_STATUS_LOOKUP_FAILED:', statusError.message);
+          return errorResponse('student-status-load-failed', 500);
+        }
+        if (!carryingStatus) return errorResponse('student-year-mismatch', 403);
       }
 
       const { data: settings, error: settingsError } = await supabase.from('teacher_subject_grade_settings')
@@ -528,7 +646,7 @@ export async function POST(request: Request) {
 
       const { data, error } = await supabase.from('teacher_subject_grades').upsert({
         subject_id: assignment.id,
-        student_id: studentId,
+        student_id: canonicalStudentId,
         component,
         score,
         max_score: maxScore,
@@ -577,34 +695,34 @@ export async function POST(request: Request) {
         if (!studentId || typeof score !== 'number' || !Number.isFinite(score) || score < 0 || score > maxScore) return [];
         return [{ studentId, score }];
       });
-      if (entries.length !== body.gradeEntries.length || new Set(entries.map((entry) => entry.studentId)).size !== entries.length) {
+      if (entries.length !== body.gradeEntries.length
+        || new Set(entries.map((entry) => normalizeStudentIdentifier(entry.studentId))).size !== entries.length) {
         return errorResponse('invalid-grade-import', 400);
       }
       if (!entries.length) return NextResponse.json({ success: true, grades: [] });
 
-      const studentIds = entries.map((entry) => entry.studentId);
-      const { data: matchingStudents, error: studentsError } = await supabase.from('students')
-        .select('"الرقم الجامعي", "السنه الدراسية"')
-        .in('الرقم الجامعي', studentIds);
-      if (studentsError) {
-        console.error('TEACHER_GRADE_IMPORT_STUDENTS_LOAD_FAILED:', studentsError.message);
+      const eligibleRoster = await readEligibleGradeStudentIds(supabase, assignment.id, assignment.year);
+      if (eligibleRoster.error) {
+        console.error('TEACHER_GRADE_IMPORT_STUDENTS_LOAD_FAILED:', eligibleRoster.error.message);
         return errorResponse('student-lookup-failed', 500);
       }
-      const matchingIds = new Set((matchingStudents ?? [])
-        .filter((student) => getStudentYear(student as Record<string, unknown>) === assignment.year)
-        .map((student) => clean((student as Record<string, unknown>)['الرقم الجامعي'])));
-      const { data: carryingStatuses } = await supabase.from('student_subject_statuses')
-        .select('student_id')
-        .eq('subject_id', assignment.id)
-        .in('student_id', studentIds)
-        .in('status', ['حامل', 'مرفع']);
-      for (const row of carryingStatuses ?? []) matchingIds.add(clean(row.student_id));
-      const unmatchedIds = studentIds.filter((studentId) => !matchingIds.has(studentId));
+      const resolvedEntries = entries.flatMap((entry) => {
+        const normalizedId = normalizeStudentIdentifier(entry.studentId);
+        const canonicalId = eligibleRoster.ambiguousIds.has(normalizedId)
+          ? ''
+          : eligibleRoster.studentIdsByNormalizedId.get(normalizedId) ?? '';
+        return canonicalId ? [{ ...entry, studentId: canonicalId }] : [];
+      });
+      const unmatchedIds = entries.filter((entry) => {
+        const normalizedId = normalizeStudentIdentifier(entry.studentId);
+        return eligibleRoster.ambiguousIds.has(normalizedId)
+          || !eligibleRoster.studentIdsByNormalizedId.has(normalizedId);
+      }).map((entry) => entry.studentId);
       if (unmatchedIds.length) {
         return NextResponse.json({ success: false, error: 'grade-import-students-unmatched', unmatchedIds }, { status: 400 });
       }
 
-      const { data, error } = await supabase.from('teacher_subject_grades').upsert(entries.map((entry) => ({
+      const { data, error } = await supabase.from('teacher_subject_grades').upsert(resolvedEntries.map((entry) => ({
         subject_id: assignment.id,
         student_id: entry.studentId,
         component,
@@ -671,12 +789,13 @@ export async function POST(request: Request) {
           if (!entry || typeof entry !== 'object') return errorResponse('invalid-grade-import', 400);
           const grade = entry as Record<string, unknown>;
           const studentId = clean(grade.studentId);
+          const normalizedStudentId = normalizeStudentIdentifier(studentId);
           const score = grade.score;
-          if (!studentId || seenStudents.has(studentId) || typeof score !== 'number'
+          if (!studentId || !normalizedStudentId || seenStudents.has(normalizedStudentId) || typeof score !== 'number'
             || !Number.isFinite(score) || score < 0 || score > maxScore) {
             return errorResponse('invalid-grade-import', 400);
           }
-          seenStudents.add(studentId);
+          seenStudents.add(normalizedStudentId);
           studentIds.add(studentId);
           gradeRows.push({
             subject_id: assignment.id,
@@ -692,28 +811,25 @@ export async function POST(request: Request) {
       if (gradeRows.length > 6000) return errorResponse('invalid-grade-import', 400);
       if (!gradeRows.length) return NextResponse.json({ success: true, grades: [] });
 
-      const { data: matchingStudents, error: studentsError } = await supabase.from('students')
-        .select('"الرقم الجامعي", "السنه الدراسية"')
-        .in('الرقم الجامعي', [...studentIds]);
-      if (studentsError) {
-        console.error('TEACHER_GRADE_IMPORT_STUDENTS_LOAD_FAILED:', studentsError.message);
+      const eligibleRoster = await readEligibleGradeStudentIds(supabase, assignment.id, assignment.year);
+      if (eligibleRoster.error) {
+        console.error('TEACHER_GRADE_IMPORT_STUDENTS_LOAD_FAILED:', eligibleRoster.error.message);
         return errorResponse('student-lookup-failed', 500);
       }
-      const matchingIds = new Set((matchingStudents ?? [])
-        .filter((student) => getStudentYear(student as Record<string, unknown>) === assignment.year)
-        .map((student) => clean((student as Record<string, unknown>)['الرقم الجامعي'])));
-      const { data: carryingStatuses } = await supabase.from('student_subject_statuses')
-        .select('student_id')
-        .eq('subject_id', assignment.id)
-        .in('student_id', [...studentIds])
-        .in('status', ['حامل', 'مرفع']);
-      for (const row of carryingStatuses ?? []) matchingIds.add(clean(row.student_id));
-      const unmatchedIds = [...studentIds].filter((studentId) => !matchingIds.has(studentId));
+      const unmatchedIds = [...studentIds].filter((studentId) => {
+        const normalizedId = normalizeStudentIdentifier(studentId);
+        return eligibleRoster.ambiguousIds.has(normalizedId)
+          || !eligibleRoster.studentIdsByNormalizedId.has(normalizedId);
+      });
       if (unmatchedIds.length) {
         return NextResponse.json({ success: false, error: 'grade-import-students-unmatched', unmatchedIds }, { status: 400 });
       }
 
-      const { data, error } = await supabase.from('teacher_subject_grades').upsert(gradeRows, {
+      const resolvedGradeRows = gradeRows.map((grade) => ({
+        ...grade,
+        student_id: eligibleRoster.studentIdsByNormalizedId.get(normalizeStudentIdentifier(grade.student_id)) ?? grade.student_id,
+      }));
+      const { data, error } = await supabase.from('teacher_subject_grades').upsert(resolvedGradeRows, {
         onConflict: 'subject_id,student_id,component',
       }).select('id, subject_id, student_id, component, score, max_score, updated_at');
       if (error) {
@@ -957,12 +1073,17 @@ export async function POST(request: Request) {
           .select('student_id, subject_id, status, has_previous_coursework, previous_coursework_score')
           .in('subject_id', assignments.map((assignment) => assignment.id)),
       ]);
+      if (statusesResult.error) {
+        console.error('TEACHER_DASHBOARD_STATUSES_LOAD_FAILED:', statusesResult.error.message);
+        return errorResponse('teacher-dashboard-load-failed', 500);
+      }
       const studentRows: Record<string, unknown>[] = [];
       const assignedYears = [...new Set(assignments.map((assignment) => assignment.year))];
+      const assignedYearValues = [...new Set(assignedYears.flatMap((year) => getStudentYearQueryValues(year)))];
       for (let offset = 0; assignedYears.length && offset < 100000; offset += 500) {
         const { data, error } = await supabase.from('students')
           .select('"الرقم الجامعي", "اسم الطالب", "اسم الاب", "الكنية", "الفئة", "رقم الهاتف", "السنه الدراسية", avatar_url')
-          .in('السنه الدراسية', assignedYears)
+          .in('السنه الدراسية', assignedYearValues)
           .order('الرقم الجامعي', { ascending: true })
           .range(offset, offset + 499);
         if (error) {
@@ -980,11 +1101,16 @@ export async function POST(request: Request) {
           const { data, error } = await supabase.from('students')
             .select('"الرقم الجامعي", "اسم الطالب", "اسم الاب", "الكنية", "الفئة", "رقم الهاتف", "السنه الدراسية", avatar_url')
             .in('الرقم الجامعي', batch);
-          if (!error) {
-            const existingIds = new Set(studentRows.map((row) => clean(row['الرقم الجامعي'] ?? row.student_id)));
-            for (const row of (data ?? []) as Record<string, unknown>[]) {
-              const id = clean(row['الرقم الجامعي'] ?? row.student_id);
-              if (id && !existingIds.has(id)) studentRows.push(row);
+          if (error) {
+            console.error('TEACHER_DASHBOARD_CARRY_STUDENTS_LOAD_FAILED:', error.message);
+            return errorResponse('teacher-dashboard-load-failed', 500);
+          }
+          const existingIds = new Set(studentRows.map((row) => clean(row['الرقم الجامعي'] ?? row.student_id)));
+          for (const row of (data ?? []) as Record<string, unknown>[]) {
+            const id = clean(row['الرقم الجامعي'] ?? row.student_id);
+            if (id && !existingIds.has(id)) {
+              studentRows.push(row);
+              existingIds.add(id);
             }
           }
         }
